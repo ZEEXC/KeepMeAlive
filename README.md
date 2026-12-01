@@ -174,10 +174,10 @@ package.json    Local development commands
 ## Credits
 
 KeepMeAlive is created and maintained by
-[bigbadbear016](https://github.com/bigbadbear016).
+[bigbadbear016](https://github.com/zeexc).
 
-If this project helps you, please [star the official KeepMeAlive repository](https://github.com/bigbadbear016/KeepMeAlive)
-and visit the author's [GitHub profile](https://github.com/bigbadbear016).
+If this project helps you, please [star the official KeepMeAlive repository](https://github.com/zeexc/KeepMeAlive)
+and visit the author's [GitHub profile](https://github.com/zeexc).
 
 ## License
 
