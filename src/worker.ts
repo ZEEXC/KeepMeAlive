@@ -58,7 +58,10 @@ function jsonResponse(data: unknown, status = 200): Response {
 
 function parseTarget(raw: string): URL | null {
   try {
-    const url = new URL(raw);
+    const value = raw.trim();
+    // Accept bare hosts like "example.com" by assuming https.
+    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`);
+    if (!url.hostname.includes('.')) return null;
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     if (
       url.hostname === 'localhost' ||
@@ -383,29 +386,16 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .stat span { display: block; color: var(--muted); font-size: .75rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
 .stat strong { display: block; margin-top: 6px; font-size: 1.6rem; letter-spacing: -.03em; }
 .stat em { font-style: normal; color: var(--muted); font-size: .8rem; }
-.beat { display: flex; gap: 4px; align-items: flex-end; height: 36px; }
-.beat i { flex: 1; min-width: 4px; max-width: 18px; height: 100%; border-radius: 4px; background: var(--ok); opacity: .9; }
-.beat i.bad { background: var(--bad); } .beat i.empty { background: var(--surface-2); border: 1px dashed var(--border); opacity: 1; }
-.sites { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.site { border: 1px solid var(--border); background: var(--surface-2); border-radius: 14px; padding: 14px 16px; display: grid; gap: 10px; }
-.site-head { display: flex; align-items: center; gap: 10px; }
-.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--idle); flex: none; }
-.site.stable .dot { background: var(--ok); } .site.down .dot { background: var(--bad); }
-.site-name { font-weight: 600; overflow-wrap: anywhere; flex: 1; font-size: .95rem; }
-.badge { font-size: .72rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; text-transform: uppercase; letter-spacing: .04em; color: var(--idle); background: var(--idle-bg); }
-.site.stable .badge { color: var(--ok); background: var(--ok-bg); } .site.down .badge { color: var(--bad); background: var(--bad-bg); }
-.bar { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
-.bar b { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
-.site.down .bar b { background: var(--bad); }
-.site-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; }
 .empty-state { text-align: center; padding: 28px 12px; color: var(--muted); }
 .empty-state .big { font-size: 2rem; }
 form { margin: 0; }
 .field { display: flex; gap: 10px; flex-wrap: wrap; }
-input[type=url] { flex: 1; min-width: 160px; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: .9rem; }
+input[type=text] { flex: 1; min-width: 160px; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: .9rem; }
 input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 button { border: 0; border-radius: 10px; padding: 11px 18px; background: var(--accent); color: var(--accent-text); font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: transform .1s, opacity .15s; }
 button:hover { opacity: .9; } button:active { transform: scale(.98); }
+.notice { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; font-size: .85rem; font-weight: 600; color: var(--ok); background: var(--ok-bg); }
+.notice.bad { color: var(--bad); background: var(--bad-bg); }
 .hint { color: var(--muted); font-size: .8rem; margin: 10px 0 0; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
 .results { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
@@ -437,7 +427,7 @@ const PAGE_JS = `
 })();
 `;
 
-async function statusPage(env: Env, manualResult?: PingResult): Promise<Response> {
+async function statusPage(env: Env, manualResult?: PingResult, notice?: { text: string; ok: boolean }): Promise<Response> {
   await restoreStatus(env);
   if (!manualResult && !lastPing) {
     await executePing(env);
@@ -456,12 +446,6 @@ async function statusPage(env: Env, manualResult?: PingResult): Promise<Response
   const rate = totalPings ? Math.round((totalOk / totalPings) * 1000) / 10 : null;
   const lastIso = lastPing?.timestamp ?? siteStats.map(s => s.lastChecked).filter(Boolean).sort().pop() ?? null;
 
-  const beats = history.slice(0, MAX_HISTORY).reverse();
-  const beatCells = [
-    ...Array.from({ length: Math.max(0, MAX_HISTORY - beats.length) }, () => '<i class="empty" title="No data"></i>'),
-    ...beats.map(b => `<i class="${b.success ? '' : 'bad'}" title="${escapeHtml(b.timestamp)} · ${b.durationMs} ms"></i>`),
-  ].join('');
-
   const manualSection = manualResult ? `
     <ul class="results">
       ${manualResult.targets.map(target => `
@@ -471,30 +455,12 @@ async function statusPage(env: Env, manualResult?: PingResult): Promise<Response
       </li>`).join('') || '<li class="bad"><strong>No valid URL</strong><small>Enter a valid public HTTP or HTTPS URL.</small></li>'}
     </ul>` : '';
 
-  const siteItems = siteStats.map(stats => {
-    const pct = stats.totalPings ? Math.round((stats.successfulPings / stats.totalPings) * 100) : 0;
-    const label = stats.status === 'stable' ? 'Online' : stats.status === 'down' ? 'Down' : 'Pending';
-    return `
-    <li class="site ${stats.status}">
-      <div class="site-head">
-        <span class="dot"></span>
-        <span class="site-name">${escapeHtml(stats.target)}</span>
-        <span class="badge">${label}</span>
-      </div>
-      <div class="bar" title="${pct}% success"><b style="width:${stats.totalPings ? pct : 0}%"></b></div>
-      <div class="site-meta">
-        <span>${stats.totalPings ? `${pct}% uptime · ${stats.successfulPings} ok · ${stats.failedPings} failed` : 'No pings yet'}</span>
-        <span>${stats.lastChecked ? `Last checked <span data-time="${escapeHtml(stats.lastChecked)}">${escapeHtml(stats.lastChecked)}</span>` : 'Not checked yet'}</span>
-      </div>
-    </li>`;
-  }).join('');
-
   const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${manualResult ? '' : '<meta http-equiv="refresh" content="60">'}
+  ${manualResult || notice ? '' : '<meta http-equiv="refresh" content="60">'}
   <title>KeepMeAlive</title>
   <style>${PAGE_CSS}</style>
 </head>
@@ -518,28 +484,19 @@ async function statusPage(env: Env, manualResult?: PingResult): Promise<Response
       <div class="stat"><span>Responding</span><strong>${displayedResult ? `${displayedResult.targets.filter(t => t.success).length}/${displayedResult.targets.length}` : '—'}</strong><em>latest run</em></div>
     </section>
 
-    <section class="card">
-      <h2>Recent checks <small>last ${MAX_HISTORY} saved runs</small></h2>
-      <div class="beat">${beatCells}</div>
-    </section>
-
-    <section class="card">
-      <h2>Monitored sites <small>${loadedUrls.length} configured</small></h2>
-      ${siteItems
-        ? `<ul class="sites">${siteItems}</ul>`
-        : '<div class="empty-state"><div class="big">🌱</div><p>No monitored sites yet.<br>Add your first site below to start the heartbeat.</p></div>'}
-    </section>
-
     <div class="two">
       <section class="card">
-        <h2>Add a site</h2>
+        <h2>Add or remove a site</h2>
         <form method="post" action="/sites">
-          <input type="hidden" name="action" value="add">
           <div class="field">
-            <input type="url" name="target" placeholder="https://your-site.example.com" required>
+            <input type="text" name="target" placeholder="your-site.example.com" required>
           </div>
-          <div class="field" style="margin-top:10px"><button type="submit">Add site</button></div>
+          <div class="field" style="margin-top:10px">
+            <button type="submit" name="action" value="add">Add site</button>
+            <button type="submit" name="action" value="remove">Remove site</button>
+          </div>
         </form>
+        ${notice ? `<p class="notice ${notice.ok ? '' : 'bad'}">${escapeHtml(notice.text)}</p>` : ''}
         <p class="hint">${env.KEEPALIVE_DATA || env.SITE_STORE
           ? 'Sites are saved in persistent storage.'
           : 'Sites are kept in this Worker instance’s memory and may be lost when it restarts.'}</p>
@@ -549,7 +506,7 @@ async function statusPage(env: Env, manualResult?: PingResult): Promise<Response
         <h2>Quick check</h2>
         <form method="post" action="/check">
           <div class="field">
-            <input id="target" name="target" type="url" placeholder="https://any-site.example.com" required>
+            <input id="target" name="target" type="text" placeholder="any-site.example.com" required>
             <button type="submit">Check</button>
           </div>
         </form>
@@ -587,21 +544,21 @@ export default {
       const form = await request.formData();
       const action = String(form.get('action') ?? '');
       const rawTarget = String(form.get('target') ?? '');
-      if (action !== 'add') {
-        if (action === 'remove') {
-          return jsonResponse({ success: false, error: 'Removing monitored sites is disabled' }, 403);
-        }
-        return jsonResponse({ success: false, error: 'Unsupported site action' }, 400);
-      }
       const parsed = parseTarget(rawTarget);
-      if (!parsed) {
-        return jsonResponse({ success: false, error: 'Enter a valid public HTTP or HTTPS URL' }, 400);
+      if (!parsed || (action !== 'add' && action !== 'remove')) {
+        return await statusPage(env, undefined, { text: 'Enter a valid public site, e.g. example.com', ok: false });
       }
 
       const sites = await configuredUrls(env);
-      const updated = [...new Map([...sites, parsed].map(site => [site.href, site])).values()];
-      await saveSites(env, updated);
-      return Response.redirect(new URL('/', request.url).toString(), 303);
+      const exists = sites.some(site => site.href === parsed.href);
+      if (action === 'add') {
+        if (exists) return await statusPage(env, undefined, { text: `${parsed.href} is already added`, ok: false });
+        await saveSites(env, [...sites, parsed]);
+        return await statusPage(env, undefined, { text: `Added ${parsed.href}`, ok: true });
+      }
+      if (!exists) return await statusPage(env, undefined, { text: `${parsed.href} is not in the list`, ok: false });
+      await saveSites(env, sites.filter(site => site.href !== parsed.href));
+      return await statusPage(env, undefined, { text: `Removed ${parsed.href}`, ok: true });
     }
 
     if (url.pathname === '/ping' && (request.method === 'GET' || request.method === 'POST')) {

@@ -93,7 +93,7 @@ Cloudflare deployment form.
 | --- | --- | --- |
 | `TARGET_URL` | `https://example.com` | One or more website/API URLs separated by `,`, `|`, or new lines |
 | `HEALTH_ENDPOINT` | `/` | First path to request |
-| `FALLBACK_ENDPOINT` | `/healthz` | Optional path used after a failed first check |
+| `FALLBACK_ENDPOINT` | `/` (off) | Optional path used after a failed first check |
 | `TIMEOUT_MS` | `12000` | Maximum wait for each request |
 | `RETRY_ATTEMPTS` | `2` | Attempts for each path |
 | `ENABLE_FALLBACK` | `true` | Whether the second path is tried |

@@ -9,10 +9,8 @@ crons = ["*/10 * * * *"]
 [vars]
 TARGET_URL = "https://your-site.example.com"
 HEALTH_ENDPOINT = "/"
-FALLBACK_ENDPOINT = "/healthz"
 TIMEOUT_MS = "12000"
 RETRY_ATTEMPTS = "2"
-ENABLE_FALLBACK = "true"
 
 # Persistent site list/stats without a KV namespace. Created automatically on deploy.
 [[durable_objects.bindings]]
