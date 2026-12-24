@@ -13,3 +13,19 @@ FALLBACK_ENDPOINT = "/healthz"
 TIMEOUT_MS = "12000"
 RETRY_ATTEMPTS = "2"
 ENABLE_FALLBACK = "true"
+
+# Persistent site list/stats without a KV namespace. Created automatically on deploy.
+[[durable_objects.bindings]]
+name = "SITE_STORE"
+class_name = "SiteStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SiteStore"]
+
+# Optional: KV storage instead of the Durable Object (takes precedence when bound).
+# Needs setup first: run `npx wrangler kv namespace create KEEPALIVE_DATA`,
+# then uncomment below and paste the returned id.
+# [[kv_namespaces]]
+# binding = "KEEPALIVE_DATA"
+# id = "YOUR_NAMESPACE_ID"

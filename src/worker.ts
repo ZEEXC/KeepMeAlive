@@ -1,3 +1,5 @@
+import { DurableObject } from 'cloudflare:workers';
+
 export interface Env {
   TARGET_URL?: string;
   HEALTH_ENDPOINT?: string;
@@ -6,6 +8,7 @@ export interface Env {
   RETRY_ATTEMPTS?: string;
   ENABLE_FALLBACK?: string;
   KEEPALIVE_DATA?: KVNamespace;
+  SITE_STORE?: DurableObjectNamespace<SiteStore>;
 }
 
 interface PingResult {
@@ -84,32 +87,56 @@ function targetUrls(env: Env, rawValue = env.TARGET_URL): URL[] {
 
 const SITES_KEY = 'configuration:sites';
 
+// Durable Object storage: persists like KV but needs no namespace setup (created on deploy).
+export class SiteStore extends DurableObject {
+  async get(key: string): Promise<string | null> {
+    return (await this.ctx.storage.get<string>(key)) ?? null;
+  }
+  async put(key: string, value: string): Promise<void> {
+    await this.ctx.storage.put(key, value);
+  }
+}
+
+interface Store {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+}
+
+const memory = new Map<string, string>();
+const memoryStore: Store = {
+  get: async key => memory.get(key) ?? null,
+  put: async (key, value) => { memory.set(key, value); },
+};
+
+// Prefer KV, then the Durable Object; memory only when neither binding exists (lost on restart).
+function store(env: Env): Store {
+  if (env.KEEPALIVE_DATA) return env.KEEPALIVE_DATA;
+  if (env.SITE_STORE) return env.SITE_STORE.get(env.SITE_STORE.idFromName('main'));
+  return memoryStore;
+}
+
 async function configuredUrls(env: Env): Promise<URL[]> {
-  if (env.KEEPALIVE_DATA) {
-    const stored = await env.KEEPALIVE_DATA.get(SITES_KEY);
-    if (stored) {
-      try {
-        const urls = JSON.parse(stored);
-        if (Array.isArray(urls)) {
-          return targetUrls(env, urls.join(','));
-        }
-      } catch {
-        // Fall back to TARGET_URL when stored configuration is invalid.
+  const stored = await store(env).get(SITES_KEY);
+  if (stored) {
+    try {
+      const urls = JSON.parse(stored);
+      if (Array.isArray(urls)) {
+        return targetUrls(env, urls.join(','));
       }
+    } catch {
+      // Fall back to TARGET_URL when stored configuration is invalid.
     }
   }
   return targetUrls(env);
 }
 
 async function saveSites(env: Env, urls: URL[]): Promise<void> {
-  await env.KEEPALIVE_DATA?.put(SITES_KEY, JSON.stringify(urls.map(url => url.href)));
+  await store(env).put(SITES_KEY, JSON.stringify(urls.map(url => url.href)));
 }
 
 async function restoreStatus(env: Env): Promise<void> {
-  if (!env.KEEPALIVE_DATA) return;
-
   if (!lastPing) {
-    const storedStatus = await env.KEEPALIVE_DATA.get(STATUS_KEY);
+    const storedStatus = await store(env).get(STATUS_KEY);
     if (storedStatus) {
       try {
         lastPing = JSON.parse(storedStatus) as PingResult;
@@ -120,7 +147,7 @@ async function restoreStatus(env: Env): Promise<void> {
   }
 
   if (history.length === 0) {
-    const storedHistory = await env.KEEPALIVE_DATA.get(HISTORY_KEY);
+    const storedHistory = await store(env).get(HISTORY_KEY);
     if (storedHistory) {
       try {
         const stored = JSON.parse(storedHistory);
@@ -135,10 +162,9 @@ async function restoreStatus(env: Env): Promise<void> {
 }
 
 async function persistStatus(env: Env, result: PingResult): Promise<void> {
-  if (!env.KEEPALIVE_DATA) return;
   await Promise.all([
-    env.KEEPALIVE_DATA.put(STATUS_KEY, JSON.stringify(result)),
-    env.KEEPALIVE_DATA.put(HISTORY_KEY, JSON.stringify(history)),
+    store(env).put(STATUS_KEY, JSON.stringify(result)),
+    store(env).put(HISTORY_KEY, JSON.stringify(history)),
   ]);
 }
 
@@ -151,8 +177,7 @@ async function readStats(env: Env, target: string): Promise<TargetStats> {
     lastChecked: null,
     status: 'unknown',
   };
-  if (!env.KEEPALIVE_DATA) return fallback;
-  const stored = await env.KEEPALIVE_DATA.get(`stats:${encodeURIComponent(target)}`);
+  const stored = await store(env).get(`stats:${encodeURIComponent(target)}`);
   if (!stored) return fallback;
   try {
     return { ...fallback, ...JSON.parse(stored) };
@@ -183,7 +208,6 @@ async function readSiteStats(env: Env, target: string): Promise<TargetStats> {
 }
 
 async function updateStats(env: Env, results: TargetResult[], timestamp: string): Promise<void> {
-  if (!env.KEEPALIVE_DATA) return;
   await Promise.all(results.map(async result => {
     const previous = await readStats(env, result.target);
     const stats: TargetStats = {
@@ -194,7 +218,7 @@ async function updateStats(env: Env, results: TargetResult[], timestamp: string)
       lastChecked: timestamp,
       status: result.success ? 'stable' : 'down',
     };
-    await env.KEEPALIVE_DATA!.put(`stats:${encodeURIComponent(result.target)}`, JSON.stringify(stats));
+    await store(env).put(`stats:${encodeURIComponent(result.target)}`, JSON.stringify(stats));
   }));
 }
 
@@ -374,7 +398,6 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .bar b { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
 .site.down .bar b { background: var(--bad); }
 .site-meta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: .8rem; }
-.site-actions { display: flex; justify-content: flex-end; }
 .empty-state { text-align: center; padding: 28px 12px; color: var(--muted); }
 .empty-state .big { font-size: 2rem; }
 form { margin: 0; }
@@ -383,8 +406,6 @@ input[type=url] { flex: 1; min-width: 160px; padding: 11px 14px; border-radius: 
 input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 button { border: 0; border-radius: 10px; padding: 11px 18px; background: var(--accent); color: var(--accent-text); font: inherit; font-size: .9rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: transform .1s, opacity .15s; }
 button:hover { opacity: .9; } button:active { transform: scale(.98); }
-button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 6px 12px; font-size: .78rem; font-weight: 600; }
-button.ghost:hover { color: var(--bad); border-color: var(--bad); opacity: 1; }
 .hint { color: var(--muted); font-size: .8rem; margin: 10px 0 0; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
 .results { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
@@ -465,13 +486,6 @@ async function statusPage(env: Env, manualResult?: PingResult): Promise<Response
         <span>${stats.totalPings ? `${pct}% uptime · ${stats.successfulPings} ok · ${stats.failedPings} failed` : 'No pings yet'}</span>
         <span>${stats.lastChecked ? `Last checked <span data-time="${escapeHtml(stats.lastChecked)}">${escapeHtml(stats.lastChecked)}</span>` : 'Not checked yet'}</span>
       </div>
-      <div class="site-actions">
-        <form method="post" action="/sites">
-          <input type="hidden" name="action" value="remove">
-          <input type="hidden" name="target" value="${escapeHtml(stats.target)}">
-          <button type="submit" class="ghost">Remove</button>
-        </form>
-      </div>
     </li>`;
   }).join('');
 
@@ -526,7 +540,9 @@ async function statusPage(env: Env, manualResult?: PingResult): Promise<Response
           </div>
           <div class="field" style="margin-top:10px"><button type="submit">Add site</button></div>
         </form>
-        <p class="hint">Sites are saved with the Worker’s KV storage.</p>
+        <p class="hint">${env.KEEPALIVE_DATA || env.SITE_STORE
+          ? 'Sites are saved in persistent storage.'
+          : 'Sites are kept in this Worker instance’s memory and may be lost when it restarts.'}</p>
       </section>
 
       <section class="card">
@@ -568,13 +584,13 @@ export default {
     }
 
     if (url.pathname === '/sites' && request.method === 'POST') {
-      if (!env.KEEPALIVE_DATA) {
-        return jsonResponse({ success: false, error: 'KEEPALIVE_DATA KV binding is not configured' }, 503);
-      }
       const form = await request.formData();
       const action = String(form.get('action') ?? '');
       const rawTarget = String(form.get('target') ?? '');
-      if (action !== 'add' && action !== 'remove') {
+      if (action !== 'add') {
+        if (action === 'remove') {
+          return jsonResponse({ success: false, error: 'Removing monitored sites is disabled' }, 403);
+        }
         return jsonResponse({ success: false, error: 'Unsupported site action' }, 400);
       }
       const parsed = parseTarget(rawTarget);
@@ -583,10 +599,7 @@ export default {
       }
 
       const sites = await configuredUrls(env);
-      const targetHref = parsed.href;
-      const updated = action === 'remove'
-        ? sites.filter(site => site.href !== targetHref)
-        : [...new Map([...sites, parsed].map(site => [site.href, site])).values()];
+      const updated = [...new Map([...sites, parsed].map(site => [site.href, site])).values()];
       await saveSites(env, updated);
       return Response.redirect(new URL('/', request.url).toString(), 303);
     }

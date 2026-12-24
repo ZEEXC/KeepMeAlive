@@ -7,7 +7,7 @@ visits one configured website or API on a schedule so it has a chance to
 remain responsive. It works with Render, Railway, Fly.io, Koyeb, Replit, and
 other services that accept HTTP requests.
 
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/bigbadbear016/KeepMeAlive)
+[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ZEEXC/KeepMeAlive)
 
 ## What you get
 
@@ -16,7 +16,7 @@ other services that accept HTTP requests.
 - Configurable timeouts and retry attempts.
 - A readable status page at the Worker root URL.
 - A manual check form for testing an additional site immediately.
-- Persistent add/remove controls for monitored sites.
+- Public add control for monitored sites, saved persistently with no KV setup.
 - Per-site ping, success, failure, and last-check counters.
 - JSON output for scripts and monitoring tools.
 - No accounts, dashboard database, or application data files.
@@ -67,7 +67,7 @@ curl https://<your-worker-domain>/ping
 | --- | --- | --- |
 | `/` or `/status` | `GET` | Small HTML status page |
 | `/check` | `POST` | Manual site check from the status page |
-| `/sites` | `POST` | Add or remove a persisted monitored site |
+| `/sites` | `POST` | Add a monitored site |
 | `/ping` | `GET`, `POST` | Result of an immediate check |
 | `/debug` | `GET` | Current settings and recent results |
 
@@ -119,25 +119,45 @@ cron job. For scripts, the same feature is available with:
 Manual targets support the same public HTTP/HTTPS validation as configured
 targets.
 
-## Persistent site management
+## Site storage
 
-Create a KV namespace and bind it to `KEEPALIVE_DATA`:
+You can add sites without setting up KV or a database. `wrangler.toml` binds
+a SQLite-backed Durable Object (`SITE_STORE`), which Cloudflare creates
+automatically on `wrangler deploy`. It stores the site list, last status,
+history and per-site stats, so additions survive restarts and are seen by the
+cron trigger. It works on the Workers free plan.
 
-```bash
-npx wrangler kv namespace create KEEPALIVE_DATA
-```
+### Option: KV database
 
-Add the returned namespace ID to `wrangler.toml`:
+> **Needs setup.** KV is not created automatically. Skip this unless you want
+> KV; the Durable Object above works with no setup.
 
-```toml
-[[kv_namespaces]]
-binding = "KEEPALIVE_DATA"
-id = "YOUR_NAMESPACE_ID"
-```
+When a KV namespace is bound to `KEEPALIVE_DATA`, it takes precedence over the
+Durable Object.
 
-The HTML add/remove controls do not require an admin token. The initial
-monitored list comes from `TARGET_URL`. Later edits are stored in KV and
-survive Worker restarts.
+1. Create the namespace:
+
+   ```bash
+   npx wrangler kv namespace create KEEPALIVE_DATA
+   ```
+
+2. In `wrangler.toml`, uncomment the `[[kv_namespaces]]` block and paste the
+   returned ID:
+
+   ```toml
+   [[kv_namespaces]]
+   binding = "KEEPALIVE_DATA"
+   id = "YOUR_NAMESPACE_ID"
+   ```
+
+3. Redeploy with `npx wrangler deploy`.
+
+Switching to KV starts from an empty store: sites already saved in the Durable
+Object are not copied. The KV free plan allows 1,000 writes a day, and each
+cron run writes status, history and one stats entry per site.
+
+The public add control does not require an admin token. The initial monitored
+list comes from `TARGET_URL`. Removing sites is disabled in the app.
 
 ## Local development
 
@@ -174,10 +194,10 @@ package.json    Local development commands
 ## Credits
 
 KeepMeAlive is created and maintained by
-[bigbadbear016](https://github.com/zeexc).
+[ZEEXC](https://github.com/ZEEXC).
 
-If this project helps you, please [star the official KeepMeAlive repository](https://github.com/zeexc/KeepMeAlive)
-and visit the author's [GitHub profile](https://github.com/zeexc).
+If this project helps you, please [star the official KeepMeAlive repository](https://github.com/ZEEXC/KeepMeAlive)
+and visit the author's [GitHub profile](https://github.com/ZEEXC).
 
 ## License
 
